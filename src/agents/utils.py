@@ -1,7 +1,25 @@
+"""Shared GitHub toolkit setup and tool-filtering helpers.
+
+Every agent file imports from here so the GitHub API wrapper and
+toolkit are created exactly once.
+"""
+
 from typing import List
 
+from dotenv import load_dotenv
+from langchain_community.agent_toolkits.github.toolkit import GitHubToolkit
+from langchain_community.utilities.github import GitHubAPIWrapper
 from langchain_core.tools import Tool
+from langchain_groq import ChatGroq
 
+load_dotenv()
+
+# ── Shared resources (created once, imported everywhere) ───────────
+llm = ChatGroq(model="openai/gpt-oss-120b")
+github = GitHubAPIWrapper()
+toolkit = GitHubToolkit.from_github_api_wrapper(github, include_release_tools=True)
+
+# Rename tools so they have clean, snake_case names
 TOOL_NAME_MAPPING = {
     "Get Issues": "get_issues",
     "Get Issue": "get_issue",
@@ -29,53 +47,71 @@ TOOL_NAME_MAPPING = {
     "Get Release": "get_release",
 }
 
-def rename_tool(tool):
+
+def _rename_tool(tool: Tool) -> Tool:
     if tool.name in TOOL_NAME_MAPPING:
         tool.name = TOOL_NAME_MAPPING[tool.name]
     return tool
 
-def get_issue_tools(tools: List[Tool]) -> List[Tool]:
-    issue_tool_names = [
-        "get_issues",
-        "comment_on_issue",
-        "search_issues_and_prs",
-        "read_file",
-    ]
-    return [tool for tool in tools if tool.name in issue_tool_names]
 
-def get_code_review_tools(tools: List[Tool]) -> List[Tool]:
-    code_review_tool_names = [
+all_tools: List[Tool] = [_rename_tool(t) for t in toolkit.get_tools()]
+
+
+# ── Tool-filtering helpers ─────────────────────────────────────────
+def _pick(names: List[str]) -> List[Tool]:
+    """Return only the tools whose names are in *names*."""
+    return [t for t in all_tools if t.name in names]
+
+
+def get_pr_reviewer_tools() -> List[Tool]:
+    """PR Reviewer: read diffs, changed files, surrounding code, post comments."""
+    return _pick([
         "list_open_pull_requests",
         "get_pull_request",
+        "get_pr_files_overview",
         "list_pr_files",
         "read_file",
-        "search_issues_and_prs",
-        "create_pull_request",
-        "get_pr_files_overview",
-        "search_code"
-    ]
-    return [tool for tool in tools if tool.name in code_review_tool_names]
-
-def get_release_tools(tools: List[Tool]) -> List[Tool]:
-    release_tool_names = [
-        "get_latest_release",
-        "list_open_pull_requests",
-        "get_pr_files_overview",
-        "read_file",
-    ]
-    return [tool for tool in tools if tool.name in release_tool_names]
-
-
-def get_documentation_tools(tools: List[Tool]) -> List[Tool]:
-    documentation_tool_names = [
-        "get_main_branch_files_overview",
-        "get_current_branch_files_overview",
-        "create_branch",
-        "get_directory_files",
-        "read_file",
-        "update_file",
-        "create_file",
         "search_code",
+        "comment_on_issue",
+    ])
+
+
+def get_issue_triager_tools() -> List[Tool]:
+    """Issue Triager: read issues, search codebase for context, post triage."""
+    return _pick([
+        "get_issues",
+        "get_issue",
+        "search_code",
+        "read_file",
+        "get_directory_files",
+        "comment_on_issue",
+    ])
+
+
+def get_changelog_tools() -> List[Tool]:
+    """Changelog Generator: inspect releases and merged PRs."""
+    return _pick([
+        "get_releases",
+        "get_latest_release",
+        "get_release",
+        "list_open_pull_requests",
+        "get_pull_request",
+        "get_pr_files_overview",
+        "search_issues_and_prs",
+    ])
+
+
+def get_auto_fixer_tools() -> List[Tool]:
+    """Auto-Fixer: read code, branch, write files, open PR."""
+    return _pick([
+        "search_code",
+        "read_file",
+        "get_main_branch_files_overview",
+        "get_directory_files",
+        "create_branch",
         "set_active_branch",
-    ]
-    return [tool for tool in tools if tool.name in documentation_tool_names]
+        "create_file",
+        "update_file",
+        "delete_file",
+        "create_pull_request",
+    ])
